@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>LAN Connect</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+<!-- React -->
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+
+<!-- Babel (for JSX in browser) -->
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<!-- Socket.IO -->
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+
+<!-- Lucide Icons -->
+<script src="https://unpkg.com/lucide@latest"></script>
+
+<!-- Tailwind CDN (no build) -->
+<script src="https://cdn.tailwindcss.com"></script>
+
+</head>
+<body class="bg-black text-zinc-100">
+
+<div id="root"></div>
+
+<script type="text/babel">
+
+const { useState, useEffect, useRef } = React;
+const socket = io("http://"+location.hostname+":5000");
+
+function App() {
+  const [hasJoined, setHasJoined] = useState(false);
+  const [username, setUsername] = useState("");
+  const [users, setUsers] = useState([]);
+  const [activeChat, setActiveChat] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [inputText, setInputText] = useState("");
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    socket.on("users", list => {
+      setUsers(list.filter(u => u !== username));
+    });
+
+    socket.on("private_message", data => {
+      setMessages(prev => [...prev, {
+        id: Date.now(),
+        text: data.message,
+        isMe: false,
+        timestamp: new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
+      }]);
+    });
+
+    socket.on("receive_file", data => {
+      setMessages(prev => [...prev, {
+        id: Date.now(),
+        type: "file",
+        text: data.filename,
+        data: data.filedata,
+        isMe: false
+      }]);
+    });
+
+    return () => socket.off();
+  }, [username]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const join = () => {
+    if (!username.trim()) return;
+    socket.emit("join", { username });
+    setHasJoined(true);
+  };
+
+  const send = () => {
+    if (!inputText.trim() || !activeChat) return;
+    socket.emit("private_message", {
+      to: activeChat,
+      message: inputText
+    });
+    setMessages(prev => [...prev, {
+      id: Date.now(),
+      text: inputText,
+      isMe: true,
+      timestamp: new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
+    }]);
+    setInputText("");
+  };
+
+  const sendFile = (file) => {
+    if (!file || !activeChat) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      socket.emit("send_file", {
+        to: activeChat,
+        filename: file.name,
+        filedata: reader.result
+      });
+      setMessages(prev => [...prev, {
+        id: Date.now(),
+        type: "file",
+        text: file.name,
+        data: reader.result,
+        isMe: true
+      }]);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  if (!hasJoined) {
+    return (
+      <div className="h-screen flex items-center justify-center">
+        <div className="bg-zinc-900 p-8 rounded-2xl w-80">
+          <h1 className="text-xl font-bold mb-4">LAN Connect</h1>
+          <input
+            className="w-full p-2 rounded bg-black border border-zinc-700"
+            placeholder="Enter alias"
+            value={username}
+            onChange={e => setUsername(e.target.value)}
+          />
+          <button
+            onClick={join}
+            className="mt-4 w-full bg-white text-black py-2 rounded font-bold">
+            Join
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-screen">
+      {/* Sidebar */}
+      <div className="w-80 border-r border-zinc-800">
+        <div className="p-4 font-bold">{username}</div>
+        {users.map(u => (
+          <div
+            key={u}
+            onClick={() => { setActiveChat(u); setMessages([]); }}
+            className={`p-3 cursor-pointer hover:bg-zinc-800 ${activeChat===u?'bg-zinc-800':''}`}>
+            {u}
+          </div>
+        ))}
+      </div>
+
+      {/* Chat */}
+      <div className="flex-1 flex flex-col">
+        <div className="p-4 border-b border-zinc-800 font-bold">
+          {activeChat || "Select a user"}
+        </div>
+
+        <div className="flex-1 p-4 overflow-y-auto">
+          {messages.map(m => (
+            <div key={m.id} className={`mb-2 flex ${m.isMe?'justify-end':'justify-start'}`}>
+              <div className={`px-3 py-2 rounded-lg max-w-xs ${m.isMe?'bg-white text-black':'bg-zinc-800'}`}>
+                {m.type==="file" ? (
+                  <a href={m.data} download={m.text} className="underline">
+                    📎 {m.text}
+                  </a>
+                ) : m.text}
+              </div>
+            </div>
+          ))}
+          <div ref={messagesEndRef} />
+        </div>
+
+        <div className="p-4 flex gap-2 border-t border-zinc-800">
+          <input
+            type="file"
+            id="file-input"
+            className="hidden"
+            onChange={e => sendFile(e.target.files[0])}
+          />
+          <button onClick={() => document.getElementById('file-input').click()} className="bg-zinc-700 text-white p-2 rounded font-bold">
+            📎
+          </button>
+          <input
+            className="flex-1 p-2 rounded bg-black border border-zinc-700"
+            value={inputText}
+            onChange={e => setInputText(e.target.value)}
+            placeholder="Type..."
+          />
+          <button onClick={send} className="bg-white text-black px-4 rounded font-bold">
+            Send
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+
+</body>
+</html>
